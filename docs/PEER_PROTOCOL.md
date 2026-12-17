@@ -723,6 +723,7 @@ The `/status` JSON endpoint includes a `trunks` object alongside `nodes`:
       "remote_prefix": "2",
       "routable_prefixes": ["24"],
       "routable_wildcard": false,
+      "tg_map": { "7000": 1220 },
       "active_talkers": {
         "25": "SM0ABC",
         "200": "LA8PV"
@@ -741,6 +742,10 @@ of the request.  It is empty when no trunk conversations are in progress.
 `routable_prefixes` lists extra TG prefixes reachable *via* this peer (gateway
 routing) but not owned by it; `routable_wildcard` is `true` when the link is
 configured as a default (`*`) route.
+
+`tg_map` is the `TG_MAP` currently loaded for the link, keyed by the peer's TG
+number with the local TG as the value. It is an empty object when no map is
+configured.
 
 `local_aliases` is keyed by the short local TG and lists every configured
 `LOCAL_ALIASES` entry: `alias` is the long, mesh-routable number it is

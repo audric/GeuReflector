@@ -596,6 +596,14 @@ Json::Value TrunkLink::statusJson(void) const
   obj["routable_prefixes"] = routable_arr;
   obj["routable_wildcard"] = m_routable_wildcard;
 
+  // TG_MAP as currently loaded, keyed by the peer's wire TG -> our local TG.
+  Json::Value tg_map(Json::objectValue);
+  for (const auto& kv : m_tg_map_in)
+  {
+    tg_map[std::to_string(kv.first)] = static_cast<Json::UInt>(kv.second);
+  }
+  obj["tg_map"] = tg_map;
+
   // active_talkers: per-peer active TGs (already post-TG_MAP remap).
   // We use m_peer_active_tgs directly instead of filtering the global
   // trunk-talker map by isSharedTG, because a TG_MAP entry can remap a

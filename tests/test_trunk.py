@@ -1767,8 +1767,10 @@ class TestTrunkIntegration(unittest.TestCase):
             peer.send_talker_start(wire_tg, "N0MAP")
             time.sleep(1.0)
 
-            active = get_status(*_http(self.PRIMARY))[
-                "trunks"]["TRUNK_TEST_FILTER"]["active_talkers"]
+            trunk = get_status(*_http(self.PRIMARY))[
+                "trunks"]["TRUNK_TEST_FILTER"]
+            self.assertEqual(trunk.get("tg_map"), {str(wire_tg): local_tg})
+            active = trunk["active_talkers"]
             # After mapping, the reflector tracks the LOCAL TG
             self.assertIn(str(local_tg), active,
                 f"Mapped local TG {local_tg} not active "
