@@ -405,6 +405,10 @@ LINKLOSS_TRUNKS = {
     "TRUNK_PAIR_IN_HALF": {"prefix": "71", "port": None, "paired": True},
     "TRUNK_PAIR_CTL_HALF": {"prefix": "72", "port": 6012, "paired": True},
     "TRUNK_PAIR_CTL_MOVED": {"prefix": "73", "port": 6013, "paired": True},
+    # Mesh relay: SRC talks on a TG this reflector owns, DST listens.
+    "TRUNK_MESH_SRC":   {"prefix": "74", "port": None, "paired": False},
+    "TRUNK_MESH_DST":   {"prefix": "75", "port": None, "paired": False},
+    "TRUNK_MESH_PAIR_SRC": {"prefix": "76", "port": None, "paired": True},
 }
 
 

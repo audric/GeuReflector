@@ -39,8 +39,10 @@ except ImportError:
 import topology as T  # noqa: E402
 from test_trunk import (  # noqa: E402
     ClientPeer, UDP_AUDIO, MSG_TRUNK_HELLO, MSG_TRUNK_HEARTBEAT,
+    MSG_TRUNK_TALKER_START, MSG_TRUNK_TALKER_STOP,
     CLIENT_CALLSIGN, CLIENT_PASSWORD, CLIENT2_CALLSIGN, CLIENT2_PASSWORD,
-    build_audio, build_heartbeat, build_talker_start, build_trunk_hello,
+    build_audio, build_heartbeat, build_talker_start, build_talker_stop,
+    build_trunk_hello,
     get_status, recv_frame, send_frame, unpack_string, wait_for_reflector,
     wait_until,
 )
@@ -102,6 +104,12 @@ class Link:
     def count(self, msg_type: int, since: float) -> int:
         return sum(1 for t, typ, _ in list(self.frames)
                    if typ == msg_type and t >= since)
+
+    def talker_times(self, msg_type: int, tg: int, since: float) -> list:
+        """Arrival times of TalkerStart / TalkerStop frames for `tg`."""
+        return [at for at, typ, data in list(self.frames)
+                if typ == msg_type and at >= since
+                and struct.unpack_from("!I", data, 2)[0] == tg]
 
     def interest_times(self, tg: int, since: float) -> list:
         """Arrival times of MsgPeerTgInterest frames that list `tg`."""
@@ -466,6 +474,85 @@ class TestLinkLoss(unittest.TestCase):
     def test_3b_paired_silent_inbound_reported_down(self):
         """PAIRED inbound peer goes silent."""
         self._check_silent_inbound_dropped("TRUNK_PAIR_SILENT")
+
+    # --- 4. A link drop mid-over must free the TG on the other trunks too --
+
+    def _check_stop_relayed(self, tg: int, end_over, src_survives: bool,
+                            src_section: str = "TRUNK_MESH_SRC"):
+        """SRC talks on an owned TG that DST follows, then `end_over(src)`.
+
+        The reflector relays the over to DST, so DST must also be told when
+        it ends, or the TG stays blocked on DST's side of the mesh.
+        A PAIRED SRC gets a second leg, which stays up throughout.
+        """
+        dst_section = "TRUNK_MESH_DST"
+        src = self._dial(src_section)
+        if T.LINKLOSS_TRUNKS[src_section]["paired"]:
+            self._dial(src_section)
+        dst = self._dial(dst_section)
+
+        # A short over from DST records its interest in the TG, which is
+        # what makes the reflector relay other peers' traffic on it to DST.
+        dst.send(build_talker_start(tg, "PEER2"))
+        dst.send(build_talker_stop(tg))
+        wait_until(
+            lambda: str(tg) not in trunk_status(dst_section)["active_talkers"],
+            msg=f"TG {tg}: DST's own over never ended")
+        time.sleep(0.5)
+
+        started = time.monotonic()
+        src.send(build_talker_start(tg, "PEER1"))
+        for _ in range(5):
+            src.send(build_audio(tg, b"\xa5" * 40))
+        wait_until(
+            lambda: dst.talker_times(MSG_TRUNK_TALKER_START, tg, started),
+            msg=f"precondition: TG {tg} TalkerStart was not relayed to DST")
+
+        ended = time.monotonic()
+        end_over(src)
+        wait_until(
+            lambda: not trunk_status(src_section)["active_talkers"],
+            timeout=RELEASE_TIMEOUT_S,
+            msg=f"precondition: TG {tg} was not freed on the reflector")
+        self.assertEqual(trunk_status(src_section)["connected"], src_survives,
+                         "precondition: unexpected SRC link state")
+
+        deadline = time.monotonic() + RELEASE_TIMEOUT_S
+        while time.monotonic() < deadline:
+            if dst.talker_times(MSG_TRUNK_TALKER_STOP, tg, ended):
+                break
+            time.sleep(0.5)
+        # A heartbeat after the over ended proves DST could have received
+        # the TalkerStop, so a missing one is not a dead link.
+        wait_until(lambda: dst.count(MSG_TRUNK_HEARTBEAT, ended) > 0,
+                   timeout=RX_TIMEOUT_S,
+                   msg="precondition: the DST link is not receiving")
+        self.assertIsNone(dst.eof_at, "precondition: the DST link went down")
+        self.assertTrue(
+            dst.talker_times(MSG_TRUNK_TALKER_STOP, tg, ended),
+            f"TG {tg}: the reflector freed the TG but sent no TalkerStop to "
+            f"{dst_section} within {RELEASE_TIMEOUT_S}s")
+
+    def test_4a_control_talker_stop_is_relayed(self):
+        """Control: the peer ends its over normally."""
+        tg = int(T.LINKLOSS_LOCAL_PREFIX + "41")
+        self._check_stop_relayed(
+            tg, lambda src: src.send(build_talker_stop(tg)),
+            src_survives=True)
+
+    def test_4b_link_drop_relays_talker_stop(self):
+        """The talking peer's link drops mid-over."""
+        tg = int(T.LINKLOSS_LOCAL_PREFIX + "42")
+        self._check_stop_relayed(tg, lambda src: src.close(),
+                                 src_survives=False)
+
+    def test_4c_paired_half_drop_relays_talker_stop(self):
+        """PAIRED (twin pair): the twin carrying the over dies, the other
+        twin's leg stays up."""
+        tg = int(T.LINKLOSS_LOCAL_PREFIX + "43")
+        self._check_stop_relayed(tg, lambda src: src.close(),
+                                 src_survives=True,
+                                 src_section="TRUNK_MESH_PAIR_SRC")
 
 
 if __name__ == "__main__":

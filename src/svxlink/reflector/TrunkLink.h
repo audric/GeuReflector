@@ -328,6 +328,7 @@ class TrunkLink : public sigc::trackable
     void heartbeatTick(Async::Timer* t);
     void clearPeerTalkerState(void);
     void releasePeerTalkersOn(const void* con);
+    void relayPeerTalkerStop(uint32_t local_tg);
 
     // PAIRED mode: per-host outbound client handlers (D2)
     void onPairedOutboundConnected(FramedTcpClient* client);

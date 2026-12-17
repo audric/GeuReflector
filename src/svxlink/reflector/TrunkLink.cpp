@@ -1938,6 +1938,7 @@ void TrunkLink::clearPeerTalkerState(void)
     uint32_t deliver_tg = m_reflector->aliasToLocal(tg);
     TGHandler::instance()->clearTrunkTalkerForTG(deliver_tg);
     m_reflector->notifyExternalTrunkTalkerStop(deliver_tg, m_section);
+    relayPeerTalkerStop(tg);
   }
   m_peer_active_tgs.clear();
   m_peer_talker_con.clear();
@@ -1971,8 +1972,20 @@ void TrunkLink::releasePeerTalkersOn(const void* con)
     m_yielded_tgs.erase(deliver_tg);
     TGHandler::instance()->clearTrunkTalkerForTG(deliver_tg);
     m_reflector->notifyExternalTrunkTalkerStop(deliver_tg, m_section);
+    relayPeerTalkerStop(local_tg);
   }
 } /* TrunkLink::releasePeerTalkersOn */
+
+
+void TrunkLink::relayPeerTalkerStop(uint32_t local_tg)
+{
+  // The start of this over was relayed to the other trunks, and the peer can
+  // no longer send the stop itself. Same gate as handleMsgPeerTalkerStop.
+  if (m_reflector->shouldRelayInbound(local_tg))
+  {
+    m_reflector->forwardTrunkTalkerStopToOtherTrunks(this, local_tg);
+  }
+} /* TrunkLink::relayPeerTalkerStop */
 
 
 bool TrunkLink::hasPeerTalker(uint32_t tg) const
