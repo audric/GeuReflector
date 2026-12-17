@@ -6,6 +6,7 @@ cleanup() {
   echo "=== Tearing down test environment ==="
   docker compose -f docker-compose.test.yml down -v --remove-orphans 2>/dev/null
   docker compose -f docker-compose.routable.yml down -v --remove-orphans 2>/dev/null
+  docker compose -f docker-compose.linkloss.yml --profile harness down -v --remove-orphans 2>/dev/null
 }
 trap cleanup EXIT
 
@@ -66,6 +67,23 @@ python3 test_routable.py
 
 echo "=== Tearing down ROUTABLE mesh ==="
 docker compose -f docker-compose.routable.yml down -v --remove-orphans
+
+echo ""
+echo "=================================="
+echo "Running LINK-LOSS tests"
+echo "=================================="
+
+echo "=== Generating LINKLOSS topology configs ==="
+python3 generate_configs.py --topology linkloss
+
+echo "=== Building and starting LINKLOSS reflector ==="
+docker compose -f docker-compose.linkloss.yml up -d --build --wait
+
+echo "=== Running link-loss tests ==="
+docker compose -f docker-compose.linkloss.yml run --rm --use-aliases harness -v
+
+echo "=== Tearing down LINKLOSS reflector ==="
+docker compose -f docker-compose.linkloss.yml --profile harness down -v --remove-orphans
 
 echo "=== Restoring default topology ==="
 python3 generate_configs.py

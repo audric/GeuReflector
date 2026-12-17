@@ -922,6 +922,10 @@ void TrunkLink::onDisconnected(TcpConnection* con,
   m_ob_hb_tx_cnt = 0;
   m_ob_hb_rx_cnt = 0;
 
+  // With no inbound left either, no TalkerStop can arrive for TGs the peer
+  // holds. Release them or they stay blocked for local clients.
+  if (!isActive()) clearPeerTalkerState();
+
   // Disable heartbeat timer if inbound is also down
   if (m_inbound_con == nullptr)
   {
@@ -1427,6 +1431,10 @@ void TrunkLink::heartbeatTick(Async::Timer* t)
         geulog::error("trunk", "[", m_section, "] Paired outbound #", i,
                       " heartbeat timeout");
         m_ob_cons[i]->disconnect();
+        // A manual disconnect does not emit the disconnected signal, so run
+        // the cleanup ourselves.
+        onPairedOutboundDisconnected(m_ob_cons[i], nullptr,
+                                     TcpConnection::DR_ORDERED_DISCONNECT);
         // TcpPrioClient parks in StateDisconnected after a manual disconnect
         // and won't auto-retry; re-arm explicitly so the link recovers.
         m_ob_cons[i]->connect();
@@ -1440,6 +1448,7 @@ void TrunkLink::heartbeatTick(Async::Timer* t)
 
     // Per-host paired inbound heartbeat (D3)
     bool any_ib_connected = false;
+    std::vector<Async::FramedTcpConnection*> dead_inbounds;
     for (size_t i = 0; i < m_ib_cons.size(); ++i)
     {
       if (m_ib_states[i].hb_rx_cnt == 0)
@@ -1455,13 +1464,24 @@ void TrunkLink::heartbeatTick(Async::Timer* t)
       {
         geulog::error("trunk", "[", m_section, "] Paired inbound #", i,
                       " heartbeat timeout");
-        m_ib_cons[i]->disconnect();
+        dead_inbounds.push_back(m_ib_cons[i]);
       }
       else if (m_ib_states[i].hb_rx_cnt <= 5)
       {
         geulog::debug("trunk", m_section, ": paired IB#", i,
                       " heartbeat rx countdown: ", m_ib_states[i].hb_rx_cnt);
       }
+    }
+
+    // disconnect() does not emit the disconnected signal, so run the cleanup
+    // ourselves; otherwise isInboundReady() keeps counting the dead entry.
+    // Done after the loop because the handler erases from m_ib_cons.
+    for (auto* dead : dead_inbounds)
+    {
+      dead->disconnect();
+      m_reflector->forgetInboundTrunkConnection(dead);
+      onPairedInboundDisconnected(
+          dead, Async::FramedTcpConnection::DR_ORDERED_DISCONNECT);
     }
 
     // Prune expired peer interest entries
@@ -1496,6 +1516,9 @@ void TrunkLink::heartbeatTick(Async::Timer* t)
     {
       geulog::error("trunk", "[", m_section, "] Outbound heartbeat timeout");
       m_con.disconnect();
+      // A manual disconnect does not emit the disconnected signal, so run the
+      // cleanup ourselves.
+      onDisconnected(nullptr, TcpConnection::DR_ORDERED_DISCONNECT);
       // TcpPrioClient parks in StateDisconnected after a manual disconnect
       // and won't auto-retry; re-arm explicitly so the link recovers.
       m_con.connect();
@@ -1730,7 +1753,11 @@ void TrunkLink::onPairedInboundDisconnected(Async::FramedTcpConnection* con,
   m_ib_states.erase(m_ib_states.begin() + idx);
   // Reflector owns the connection object — do NOT delete it here.
 
-  if (!isActive()) m_partner_nodes.clear();
+  if (!isActive())
+  {
+    clearPeerTalkerState();
+    m_partner_nodes.clear();
+  }
 } /* TrunkLink::onPairedInboundDisconnected */
 
 
@@ -1776,7 +1803,11 @@ void TrunkLink::onPairedOutboundDisconnected(FramedTcpClient* client,
     m_sticky_ob_idx = (idx + 1) % m_ob_cons.size();
   }
 
-  if (!isActive()) m_partner_nodes.clear();
+  if (!isActive())
+  {
+    clearPeerTalkerState();
+    m_partner_nodes.clear();
+  }
   // TcpPrioClient auto-reconnects; sticky may switch back here next send.
 } /* TrunkLink::onPairedOutboundDisconnected */
 
@@ -1899,6 +1930,12 @@ void TrunkLink::clearPeerTalkerState(void)
   }
   m_peer_active_tgs.clear();
   m_yielded_tgs.clear();
+
+  // TG interest belongs to the link, not to one connection. While the other
+  // direction is still up, keep it and keep the 60 s refresh running, or the
+  // peer expires our interest and monitored TGs go silent.
+  if (isActive()) return;
+
   m_peer_interested_tgs.clear();
   m_last_sent_tg_interest.clear();
   m_tg_interest_timer.setEnable(false);

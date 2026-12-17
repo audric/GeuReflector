@@ -4,14 +4,16 @@
 
 The integration tests verify the trunk protocol, satellite links, twin (HA-pair) protocol, Redis-backed config store, and end-to-end audio routing by spinning up reflector meshes in Docker Compose and connecting fake peers and clients from a Python test harness.
 
-`run_tests.sh` runs in **three phases** (98 tests total):
+`run_tests.sh` runs in **four phases** (109 tests total):
 1. A 3-reflector trunk mesh + a satellite-mode reflector, exercising
-   `test_trunk.py` (52 tests), `test_alias.py` (9 tests),
+   `test_trunk.py` (52 tests), `test_alias.py` (11 tests),
    `test_mqtt_deltas.py` (7 tests), `test_satellite_secrets.py` (5 tests),
    and `test_logging.py` (6 tests).
 2. A 4-reflector twin topology exercising `test_twin.py` (17 tests).
 3. A dedicated routable-prefix chain exercising `test_routable.py` (2 tests).
    See [Routable Prefixes](#routable-prefixes) below.
+4. A single reflector with faked trunk peers on both link directions,
+   exercising `test_link_loss.py` (9 tests).
 
 A separate harness (`run_redis_tests.sh`) runs `test_redis.py` (13 tests) against a single-reflector + Redis stack. See [Redis Integration Tests](#redis-integration-tests) below.
 
@@ -27,7 +29,7 @@ bash run_tests.sh
 This will:
 1. Generate the default configs and `docker-compose.test.yml` from `topology.py`
 2. Build and start the 3-reflector mesh (+ a satellite-mode reflector)
-3. Run `test_trunk.py` (52), then `test_alias.py` (9), `test_mqtt_deltas.py` (7), `test_satellite_secrets.py` (5), and `test_logging.py` (6). When run in a terminal, `test_trunk.py` ends with an interactive TG prompt (see [Interactive Mode](#interactive-mode)) before the other suites run
+3. Run `test_trunk.py` (52), then `test_alias.py` (11), `test_mqtt_deltas.py` (7), `test_satellite_secrets.py` (5), and `test_logging.py` (6). When run in a terminal, `test_trunk.py` ends with an interactive TG prompt (see [Interactive Mode](#interactive-mode)) before the other suites run
 4. Tear down the default mesh and regenerate with `--topology twin` (4-reflector twin topology)
 5. Rebuild the mesh and run `test_twin.py` (17 twin-protocol tests)
 6. Tear down the twin mesh, regenerate with `--topology routable`, bring up
@@ -130,17 +132,18 @@ Internal port for `[TWIN]` is always 5304; satellite is 5303.
 | `topology.py` | Single source of truth — prefixes, ports, secrets, cluster TGs, test clients. Contains both the default mesh (`REFLECTORS`) and the `TWIN_REFLECTORS` / `TWIN_TRUNKS` definitions. |
 | `generate_configs.py` | Generates `configs/*.conf` and `docker-compose.test.yml` from topology. Supports `--topology default` (implicit) and `--topology twin`. |
 | `test_trunk.py` | Test harness: fake trunk peers, satellite peer, V2 client, 52 test cases, interactive loop. |
-| `test_alias.py` | Local-alias tests (9 cases): two-way/`out`/`in` direction semantics, rewrite-on-select, `/status.local_aliases`, unowned-alias rejection at load. Runs on the default mesh; reuses `ClientPeer`/`get_status`/`wait_until` from `test_trunk.py`. See [Local Aliases](#local-aliases) below. |
+| `test_alias.py` | Local-alias tests (11 cases): two-way/`out`/`in` direction semantics, rewrite-on-select, `/status.local_aliases`, unowned-alias rejection at load. Runs on the default mesh; reuses `ClientPeer`/`get_status`/`wait_until` from `test_trunk.py`. See [Local Aliases](#local-aliases) below. |
 | `test_mqtt_deltas.py` | Peer-client liveness MQTT delta tests (7 cases): per-client connect/disconnect/rx events published as `peer/<peer_id>/client/<call>/<event>`, across the satellite axis and trunk-peer non-propagation. Runs on the default mesh. |
 | `test_satellite_secrets.py` | Per-satellite secret resolver tests (5 cases): `SECRET_<id>` match accepts, mismatch rejects with no fallback, unknown id falls back to `[SATELLITE].SECRET`. Runs on the default mesh. |
 | `test_logging.py` | Logging-facade (`geulog::`) tests (6 cases): `LOG` PTY commands (SHOW/SET/RESET), level filtering, error rejection via the `/dev/shm/reflector_ctrl` PTY. Runs on the default mesh. |
 | `test_twin.py` | TWIN-protocol tests (17 cases) using the twin topology. Reuses `ClientPeer` and `SatellitePeer` from `test_trunk.py`. |
-| `run_tests.sh` | Orchestrator: generate → build → trunk tests → teardown → regenerate twin → build → twin tests → teardown → regenerate routable → build → routable tests → teardown. |
+| `run_tests.sh` | Orchestrator: generate → build → trunk tests → teardown → regenerate twin → build → twin tests → teardown → regenerate routable → build → routable tests → teardown → link-loss tests → teardown. |
 | `configs/` | Generated reflector config files (do not edit manually) |
 | `docker-compose.test.yml` | Generated compose file (do not edit manually) |
 | `topology_redis.py` | Topology for the Redis test harness (single reflector + Redis). |
 | `generate_redis_configs.py` | Generates `configs-redis/*.conf` and `docker-compose.redis.yml`. |
 | `test_routable.py` | Routable-prefix tests (2 cases): explicit multi-hop transit (forward + return) and `*` wildcard with blacklist veto. Run automatically as phase 3 of `run_tests.sh` on a dedicated compose stack; configs and `docker-compose.routable.yml` are generated by `python3 generate_configs.py --topology routable` (routable topology defined in `topology.py` under `ROUTABLE_REFLECTORS`). To run standalone: `docker compose -f docker-compose.routable.yml up -d --build --wait` then `python3 test_routable.py`. |
+| `test_link_loss.py` | Link-loss tests (9 cases): talker release, TG-interest refresh and link status when one or both directions of a plain or `PAIRED=1` trunk drop or go silent. Runs inside a `harness` container so the reflector can dial the fake peers; commands to run it standalone are at the top of the file. Topology: `LINKLOSS_TRUNKS` in `topology.py`. |
 | `test_redis.py` | Redis-backed config-store tests (13 cases): users, trunk filters, live-state hashes, outage/resync, import idempotence, peer-node mirroring + sanitization, dynamic trunk add/remove. |
 | `run_redis_tests.sh` | Redis test orchestrator with `up`/`test`/`down`/`all` subcommands. |
 | `configs-redis/` | Generated Redis-harness configs (do not edit manually) |

@@ -375,3 +375,34 @@ def routable_trunk_secret(name_a: str, name_b: str) -> str:
     """Shared secret for a routable-topology link (sorted pair)."""
     pair = tuple(sorted([name_a, name_b]))
     return f"secret_routable_{pair[0]}_{pair[1]}"
+
+
+# ---------------------------------------------------------------------------
+# Link-loss topology (isolated, used by test_link_loss.py only)
+#
+# One real reflector. Every trunk peer is faked by the `harness` container,
+# which also accepts the reflector's OUTBOUND connections, so a test can drop
+# each direction on its own. Each scenario has its own trunk section and
+# prefix, so state left behind by one test cannot affect another.
+#
+# port set  : the reflector dials the harness on that port
+# port None : outbound goes to an unroutable address (inbound-only link)
+# ---------------------------------------------------------------------------
+LINKLOSS_NAME = "linkloss"
+LINKLOSS_LOCAL_PREFIX = "50"
+LINKLOSS_HARNESS_HOSTS = ["harness-1", "harness-2"]
+LINKLOSS_TRUNKS = {
+    "TRUNK_CTL_IN":     {"prefix": "61", "port": None, "paired": False},
+    "TRUNK_OUT":        {"prefix": "62", "port": 6002, "paired": False},
+    "TRUNK_PAIR_OUT":   {"prefix": "63", "port": 6003, "paired": True},
+    "TRUNK_PAIR_IN":    {"prefix": "64", "port": None, "paired": True},
+    "TRUNK_BOTH":       {"prefix": "65", "port": 6005, "paired": False},
+    "TRUNK_CTL_SILENT": {"prefix": "66", "port": None, "paired": False},
+    "TRUNK_PAIR_SILENT": {"prefix": "67", "port": None, "paired": True},
+    "TRUNK_OUT_SILENT": {"prefix": "68", "port": 6008, "paired": False},
+    "TRUNK_PAIR_OUT_SILENT": {"prefix": "69", "port": 6009, "paired": True},
+}
+
+
+def linkloss_secret(section: str) -> str:
+    return f"secret_{section.lower()}"

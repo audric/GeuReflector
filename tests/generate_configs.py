@@ -667,6 +667,96 @@ networks:
 """
 
 
+def generate_linkloss_conf() -> str:
+    """Generate svxreflector.conf for the link-loss topology's reflector."""
+    lines = [
+        "[GLOBAL]",
+        'TIMESTAMP_FORMAT="%c"',
+        f"LISTEN_PORT={T.INTERNAL_CLIENT_PORT}",
+        "TG_FOR_V1_CLIENTS=999",
+        f"LOCAL_PREFIX={T.LINKLOSS_LOCAL_PREFIX}",
+        f"TRUNK_LISTEN_PORT={T.INTERNAL_TRUNK_PORT}",
+        f"HTTP_SRV_PORT={T.INTERNAL_HTTP_PORT}",
+        "COMMAND_PTY=/dev/shm/reflector_ctrl",
+        "LOG=*=info,trunk=debug",
+        "",
+        "[SERVER_CERT]",
+        f"COMMON_NAME={T.service_name(T.LINKLOSS_NAME)}",
+        "",
+        "[USERS]",
+    ]
+    lines += [f"{c['callsign']}={c['group']}" for c in T.TEST_CLIENTS]
+    lines += ["", "[PASSWORDS]"]
+    groups = {c["group"]: c["password"] for c in T.TEST_CLIENTS}
+    lines += [f"{group}={password}" for group, password in groups.items()]
+
+    for section, trunk in T.LINKLOSS_TRUNKS.items():
+        if trunk["port"] is None:
+            hosts, port = ["192.0.2.1", "192.0.2.2"], 59302
+        else:
+            hosts, port = T.LINKLOSS_HARNESS_HOSTS, trunk["port"]
+        lines += [
+            "",
+            f"[{section}]",
+            f"HOST={','.join(hosts) if trunk['paired'] else hosts[0]}",
+            f"PORT={port}",
+            f"SECRET={T.linkloss_secret(section)}",
+            f"REMOTE_PREFIX={trunk['prefix']}",
+        ]
+        if trunk["paired"]:
+            lines.append("PAIRED=1")
+
+    lines.append("")
+    return "\n".join(lines)
+
+
+def generate_linkloss_docker_compose() -> str:
+    """Generate docker-compose.linkloss.yml: one reflector plus the harness."""
+    svc = T.service_name(T.LINKLOSS_NAME)
+    aliases = "\n".join(f"          - {h}" for h in T.LINKLOSS_HARNESS_HOSTS)
+    return f"""name: geureflector-linkloss
+
+services:
+  {svc}:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    volumes:
+      - ./configs/{svc}.conf:/etc/svxlink/svxreflector.conf:ro
+      - pki-linkloss:/var/lib/svxlink/pki
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c '(echo > /dev/tcp/localhost/{T.INTERNAL_HTTP_PORT}) 2>/dev/null'"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+    networks:
+      - linkloss_net
+
+  # Started on demand with `docker compose run`, not by `up`.
+  harness:
+    image: python:3-slim
+    profiles: ["harness"]
+    working_dir: /tests
+    volumes:
+      - .:/tests:ro
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUNBUFFERED: "1"
+    entrypoint: ["python3", "test_link_loss.py"]
+    networks:
+      linkloss_net:
+        aliases:
+{aliases}
+
+volumes:
+  pki-linkloss:
+
+networks:
+  linkloss_net:
+    driver: bridge
+"""
+
+
 def main():
     # Topology selection: --topology twin  or  TOPOLOGY=twin env var
     topology = os.environ.get("TOPOLOGY", "default")
@@ -711,6 +801,22 @@ def main():
         with open(compose_path, "w") as f:
             f.write(generate_routable_docker_compose())
         print(f"  wrote docker-compose.routable.yml")
+
+    elif topology == "linkloss":
+        configs_dir = os.path.join(script_dir, "configs")
+        os.makedirs(configs_dir, exist_ok=True)
+
+        print("Generating LINKLOSS topology configs...")
+        path = os.path.join(configs_dir,
+                            f"{T.service_name(T.LINKLOSS_NAME)}.conf")
+        with open(path, "w") as f:
+            f.write(generate_linkloss_conf())
+        print(f"  wrote {os.path.relpath(path, script_dir)}")
+
+        compose_path = os.path.join(script_dir, "docker-compose.linkloss.yml")
+        with open(compose_path, "w") as f:
+            f.write(generate_linkloss_docker_compose())
+        print("  wrote docker-compose.linkloss.yml")
 
     else:
         configs_dir = os.path.join(script_dir, "configs")

@@ -1,0 +1,41 @@
+name: geureflector-linkloss
+
+services:
+  reflector-linkloss:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    volumes:
+      - ./configs/reflector-linkloss.conf:/etc/svxlink/svxreflector.conf:ro
+      - pki-linkloss:/var/lib/svxlink/pki
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c '(echo > /dev/tcp/localhost/8080) 2>/dev/null'"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+    networks:
+      - linkloss_net
+
+  # Started on demand with `docker compose run`, not by `up`.
+  harness:
+    image: python:3-slim
+    profiles: ["harness"]
+    working_dir: /tests
+    volumes:
+      - .:/tests:ro
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUNBUFFERED: "1"
+    entrypoint: ["python3", "test_link_loss.py"]
+    networks:
+      linkloss_net:
+        aliases:
+          - harness-1
+          - harness-2
+
+volumes:
+  pki-linkloss:
+
+networks:
+  linkloss_net:
+    driver: bridge
