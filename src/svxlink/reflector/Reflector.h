@@ -294,6 +294,11 @@ class Reflector : public sigc::trackable
     //   - otherwise -> no
     bool shouldRelayInbound(uint32_t tg) const;
 
+    /**
+     * @brief  Check if a trunk peer currently holds a talk group
+     */
+    bool trunkHoldsTalker(uint32_t tg) const;
+
     // Owner-relay fanout: when we receive trunk traffic for a TG we own,
     // forward to every other trunk peer except `src`. Each peer's TrunkLink
     // applies its own shared/cluster/interest filter, so links with no

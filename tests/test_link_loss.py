@@ -253,8 +253,12 @@ class TestLinkLoss(unittest.TestCase):
                  if t == UDP_AUDIO]
         return bool(heard)
 
-    def _check_talker_released(self, section: str, link: Link, drop):
-        """Peer keys up, its whole link drops mid-over: the TG must be freed."""
+    def _check_talker_released(self, section: str, link: Link, drop,
+                               link_survives: bool = False):
+        """Peer keys up on `link`, then `drop()`: the TG must be freed.
+
+        link_survives: the trunk keeps another live connection after drop().
+        """
         tg, free_tg = tg_for(section, "01"), tg_for(section, "02")
         talker = self._node()
         listener = self._node(CLIENT2_CALLSIGN, CLIENT2_PASSWORD)
@@ -271,9 +275,10 @@ class TestLinkLoss(unittest.TestCase):
                          "precondition: the peer talker must hold the TG")
 
         drop()
-        wait_until(lambda: not trunk_status(section)["connected"],
-                   timeout=RX_TIMEOUT_S + 15,
-                   msg=f"{section} still connected after the drop")
+        if not link_survives:
+            wait_until(lambda: not trunk_status(section)["connected"],
+                       timeout=RX_TIMEOUT_S + 15,
+                       msg=f"{section} still connected after the drop")
 
         dropped_at = time.monotonic()
         while time.monotonic() - dropped_at < RELEASE_TIMEOUT_S:
@@ -281,7 +286,10 @@ class TestLinkLoss(unittest.TestCase):
                 break
             time.sleep(0.5)
         waited = time.monotonic() - dropped_at
-        stuck = trunk_status(section)["active_talkers"]
+        status = trunk_status(section)
+        stuck = status["active_talkers"]
+        self.assertEqual(status["connected"], link_survives,
+                         "precondition: unexpected link state after the drop")
         can_talk = self._local_audio_passes(talker, listener, tg)
         self.assertTrue(
             not stuck and can_talk,
@@ -329,6 +337,67 @@ class TestLinkLoss(unittest.TestCase):
         listener = self.listeners[section]
         self._check_talker_released(section, listener.links[-1],
                                     listener.go_silent)
+
+    def test_1g_paired_outbound_half_drop_releases_talker(self):
+        """PAIRED: the talker's outbound leg drops, the other leg stays up."""
+        section = "TRUNK_PAIR_OUT_HALF"
+        listener = self.listeners[section]
+        listener.refuse_reconnects()
+        link = listener.links[0]
+        self._check_talker_released(section, link, link.close,
+                                    link_survives=True)
+
+    def test_1h_paired_inbound_half_drop_releases_talker(self):
+        """PAIRED: the talker's inbound leg drops, the other leg stays up."""
+        section = "TRUNK_PAIR_IN_HALF"
+        link = self._dial(section)
+        self._dial(section)
+        self._check_talker_released(section, link, link.close,
+                                    link_survives=True)
+
+    def test_1i_control_paired_other_leg_drop_keeps_talker(self):
+        """Control: losing the leg the talker is NOT on must not cut them off."""
+        section = "TRUNK_PAIR_CTL_HALF"
+        tg = tg_for(section, "01")
+        pair = self.listeners[section]
+        pair.refuse_reconnects()
+        talking, other = pair.links[:2]
+        node = self._node()
+        node.select_tg(tg)
+        time.sleep(0.5)
+
+        def over(seconds: float):
+            for _ in range(int(seconds / 0.05)):
+                talking.send(build_audio(tg, b"\xa5" * 40))
+                time.sleep(0.05)
+
+        talking.send(build_talker_start(tg, "PEER1"))
+        over(0.5)
+        other.close()
+        over(2.0)
+        node.recv_udp_all(timeout=0.2)     # discard everything up to here
+        over(1.0)
+        self.assertIn(str(tg), trunk_status(section)["active_talkers"])
+        self.assertTrue(
+            any(t == UDP_AUDIO for t, _ in node.recv_udp_all(timeout=0.5)),
+            "the rest of the over was cut off")
+
+    def test_1j_control_paired_talker_moved_leg_is_kept(self):
+        """Control: an over that moved to the other leg survives the drop."""
+        section = "TRUNK_PAIR_CTL_MOVED"
+        tg = tg_for(section, "01")
+        pair = self.listeners[section]
+        pair.refuse_reconnects()
+        old, new = pair.links[:2]
+        old.send(build_talker_start(tg, "PEER1"))
+        old.send(build_audio(tg, b"\xa5" * 40))
+        wait_until(lambda: str(tg) in trunk_status(section)["active_talkers"],
+                   msg=f"TG {tg}: peer talker never became active")
+        new.send(build_audio(tg, b"\xa5" * 40))
+        time.sleep(0.5)
+        old.close()
+        time.sleep(2.0)
+        self.assertIn(str(tg), trunk_status(section)["active_talkers"])
 
     # --- 2. TG interest must keep flowing on the surviving connection ------
 

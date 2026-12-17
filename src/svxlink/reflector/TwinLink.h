@@ -155,6 +155,8 @@ class TwinLink
     unsigned                      m_ib_hb_tx_cnt;
     unsigned                      m_ib_hb_rx_cnt;
     std::vector<MsgPeerNodeList::NodeEntry> m_partner_nodes;
+    // Talkers announced by the partner (TG -> callsign)
+    std::map<uint32_t, std::string> m_partner_talkers;
 
     // No copy
     TwinLink(const TwinLink&);
@@ -172,7 +174,8 @@ class TwinLink
     void handleMsgPeerFlush(std::istream& is);
     void handleMsgPeerHeartbeat(void);
     void handleMsgPeerNodeList(std::istream& is);
-    void clearPartnerRosterIfInactive(void);
+    void clearPartnerStateIfInactive(void);
+    void releasePartnerTalkers(void);
     void handleMsgTwinExtTalkerStart(std::istream& is);
     void handleMsgTwinExtTalkerStop(std::istream& is);
     void handleMsgPeerClientConnected(std::istream& is);

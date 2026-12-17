@@ -3792,6 +3792,16 @@ void Reflector::notifyExternalTrunkTalkerStop(uint32_t tg,
 } /* Reflector::notifyExternalTrunkTalkerStop */
 
 
+bool Reflector::trunkHoldsTalker(uint32_t tg) const
+{
+  for (const auto* link : m_trunk_links)
+  {
+    if (link->hasPeerTalker(tg)) return true;
+  }
+  return false;
+} /* Reflector::trunkHoldsTalker */
+
+
 void Reflector::scheduleNodeListUpdate(void)
 {
   // Debounce — multiple rapid login/TG-change events coalesce into one send

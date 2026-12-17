@@ -436,7 +436,7 @@ void TwinLink::onDisconnected(TcpConnection* /*con*/,
     m_heartbeat_timer.setEnable(false);
   }
 
-  clearPartnerRosterIfInactive();
+  clearPartnerStateIfInactive();
 
   // TcpPrioClient auto-reconnects — nothing else to do
 } /* TwinLink::onDisconnected */
@@ -592,6 +592,7 @@ void TwinLink::handleMsgPeerTalkerStart(std::istream& is)
   // peer/<twin_id>/talker/<tg>/start MQTT topic.
   TGHandler::instance()->setTrunkTalkerForTGViaPeer(
       msg.tg(), msg.callsign(), m_peer_id_config);
+  m_partner_talkers[msg.tg()] = msg.callsign();
 } /* TwinLink::handleMsgPeerTalkerStart */
 
 
@@ -605,6 +606,7 @@ void TwinLink::handleMsgPeerTalkerStop(std::istream& is)
   }
   // clearTrunkTalkerForTG fires trunkTalkerUpdated → onTrunkTalkerUpdated,
   // which broadcasts MsgTalkerStop and MsgUdpFlushSamples to local clients.
+  m_partner_talkers.erase(msg.tg());
   TGHandler::instance()->clearTrunkTalkerForTG(msg.tg());
 } /* TwinLink::handleMsgPeerTalkerStop */
 
@@ -679,6 +681,7 @@ void TwinLink::handleMsgTwinExtTalkerStart(std::istream& is)
   // TwinLink, so there is no echo loop.
   TGHandler::instance()->setTrunkTalkerForTGViaPeer(
       msg.tg(), msg.callsign(), msg.peerId());
+  m_partner_talkers[msg.tg()] = msg.callsign();
 } /* TwinLink::handleMsgTwinExtTalkerStart */
 
 
@@ -690,6 +693,7 @@ void TwinLink::handleMsgTwinExtTalkerStop(std::istream& is)
   // that took over after the stop was queued on the wire.
   if (TGHandler::instance()->peerIdForTG(msg.tg()) == msg.peerId())
   {
+    m_partner_talkers.erase(msg.tg());
     TGHandler::instance()->setTrunkTalkerForTGViaPeer(
         msg.tg(), "", msg.peerId());
   }
@@ -744,9 +748,10 @@ void TwinLink::handleMsgPeerNodeList(std::istream& is)
 } /* TwinLink::handleMsgPeerNodeList */
 
 
-void TwinLink::clearPartnerRosterIfInactive(void)
+void TwinLink::clearPartnerStateIfInactive(void)
 {
   if (isActive()) return;
+  releasePartnerTalkers();
   if (m_partner_nodes.empty()) return;
   m_partner_nodes.clear();
   // Empty roster drives onPeerNodeList's tombstone cleanup — it will
@@ -754,7 +759,24 @@ void TwinLink::clearPartnerRosterIfInactive(void)
   // Redis and publish an empty list to MQTT.
   m_reflector->onPeerNodeList(peerId(),
       std::vector<MsgPeerNodeList::NodeEntry>{});
-} /* TwinLink::clearPartnerRosterIfInactive */
+} /* TwinLink::clearPartnerStateIfInactive */
+
+
+void TwinLink::releasePartnerTalkers(void)
+{
+  // The partner can no longer send a stop, so release its talkers or their
+  // TGs stay blocked. Skip a TG that someone else has taken over since,
+  // including the same station now reaching us directly over a trunk.
+  for (const auto& kv : m_partner_talkers)
+  {
+    if (TGHandler::instance()->trunkTalkerForTG(kv.first) == kv.second &&
+        !m_reflector->trunkHoldsTalker(kv.first))
+    {
+      TGHandler::instance()->clearTrunkTalkerForTG(kv.first);
+    }
+  }
+  m_partner_talkers.clear();
+} /* TwinLink::releasePartnerTalkers */
 
 
 void TwinLink::heartbeatTick(Async::Timer* /*t*/)
@@ -802,7 +824,7 @@ void TwinLink::heartbeatTick(Async::Timer* /*t*/)
     m_heartbeat_timer.setEnable(false);
   }
 
-  clearPartnerRosterIfInactive();
+  clearPartnerStateIfInactive();
 } /* TwinLink::heartbeatTick */
 
 

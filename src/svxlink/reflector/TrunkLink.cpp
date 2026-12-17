@@ -1137,6 +1137,7 @@ void TrunkLink::handleMsgPeerTalkerStart(std::istream& is)
   }
 
   m_peer_active_tgs.insert(local_tg);
+  if (m_paired) m_peer_talker_con[local_tg] = m_rx_con;
   m_peer_interested_tgs[local_tg] = std::time(nullptr);
   TGHandler::instance()->setTrunkTalkerForTGViaPeer(deliver_tg, msg.callsign(),
                                                     peerId());
@@ -1182,6 +1183,7 @@ void TrunkLink::handleMsgPeerTalkerStop(std::istream& is)
 
   m_yielded_tgs.erase(deliver_tg);
   m_peer_active_tgs.erase(local_tg);
+  m_peer_talker_con.erase(local_tg);
   TGHandler::instance()->clearTrunkTalkerForTG(deliver_tg);
   m_reflector->notifyExternalTrunkTalkerStop(deliver_tg, m_section);
 
@@ -1224,6 +1226,9 @@ void TrunkLink::handleMsgPeerAudio(std::istream& is)
   {
     return;
   }
+
+  // The peer may have moved to its other connection in the middle of the over
+  if (m_paired) m_peer_talker_con[local_tg] = m_rx_con;
 
   // PTY-driven mute: drop audio if the current peer talker is muted
   std::string cs = TGHandler::instance()->trunkTalkerForTG(deliver_tg);
@@ -1684,6 +1689,8 @@ void TrunkLink::onPairedInboundFrame(Async::FramedTcpConnection* con,
   size_t idx = pairedInboundIndex(con);
   if (idx == SIZE_MAX) return;
 
+  m_rx_con = con;
+
   // Reset RX heartbeat counter for this inbound connection
   m_ib_states[idx].hb_rx_cnt = HEARTBEAT_RX_CNT_RESET;
 
@@ -1753,6 +1760,7 @@ void TrunkLink::onPairedInboundDisconnected(Async::FramedTcpConnection* con,
   m_ib_states.erase(m_ib_states.begin() + idx);
   // Reflector owns the connection object — do NOT delete it here.
 
+  releasePeerTalkersOn(con);
   if (!isActive())
   {
     clearPeerTalkerState();
@@ -1803,6 +1811,7 @@ void TrunkLink::onPairedOutboundDisconnected(FramedTcpClient* client,
     m_sticky_ob_idx = (idx + 1) % m_ob_cons.size();
   }
 
+  releasePeerTalkersOn(client);
   if (!isActive())
   {
     clearPeerTalkerState();
@@ -1817,6 +1826,8 @@ void TrunkLink::onPairedOutboundFrame(FramedTcpClient* client,
 {
   size_t idx = pairedClientIndex(client);
   if (idx == SIZE_MAX) return;
+
+  m_rx_con = client;
 
   // Reset RX heartbeat counter for this client
   m_ob_states[idx].hb_rx_cnt = HEARTBEAT_RX_CNT_RESET;
@@ -1929,6 +1940,7 @@ void TrunkLink::clearPeerTalkerState(void)
     m_reflector->notifyExternalTrunkTalkerStop(deliver_tg, m_section);
   }
   m_peer_active_tgs.clear();
+  m_peer_talker_con.clear();
   m_yielded_tgs.clear();
 
   // TG interest belongs to the link, not to one connection. While the other
@@ -1941,6 +1953,32 @@ void TrunkLink::clearPeerTalkerState(void)
   m_tg_interest_timer.setEnable(false);
   m_tg_interest_debounce.setEnable(false);
 } /* TrunkLink::clearPeerTalkerState */
+
+
+void TrunkLink::releasePeerTalkersOn(const void* con)
+{
+  for (auto it = m_peer_talker_con.begin(); it != m_peer_talker_con.end(); )
+  {
+    if (it->second != con)
+    {
+      ++it;
+      continue;
+    }
+    const uint32_t local_tg = it->first;
+    const uint32_t deliver_tg = m_reflector->aliasToLocal(local_tg);
+    it = m_peer_talker_con.erase(it);
+    m_peer_active_tgs.erase(local_tg);
+    m_yielded_tgs.erase(deliver_tg);
+    TGHandler::instance()->clearTrunkTalkerForTG(deliver_tg);
+    m_reflector->notifyExternalTrunkTalkerStop(deliver_tg, m_section);
+  }
+} /* TrunkLink::releasePeerTalkersOn */
+
+
+bool TrunkLink::hasPeerTalker(uint32_t tg) const
+{
+  return m_peer_active_tgs.count(m_reflector->aliasToRoute(tg)) > 0;
+} /* TrunkLink::hasPeerTalker */
 
 
 void TrunkLink::handleMsgPeerTgInterest(std::istream& is)

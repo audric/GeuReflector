@@ -41,7 +41,7 @@ from test_trunk import (  # noqa: E402
     CLIENT_CALLSIGN, CLIENT_PASSWORD,
     MSG_TRUNK_TALKER_START, MSG_TRUNK_TALKER_STOP,
     MSG_TRUNK_AUDIO, MSG_TRUNK_FLUSH, MSG_TRUNK_HEARTBEAT,
-    SAT_ID, recv_frame, parse_msg,
+    SAT_ID, recv_frame, send_frame, parse_msg,
 )
 import socket  # noqa: E402
 
@@ -1238,6 +1238,100 @@ TOPIC_PREFIX=svxreflector/testnode
             sender.close()
             for peer, *_ in receivers:
                 peer.close()
+
+    # ------------------------------------------------------------------
+    # Tests X6/X7: a twin dies while one of its own clients is talking
+    # ------------------------------------------------------------------
+    def _check_tg_freed_when_ref1_dies(self, name: str, tg: int, free_tg: int):
+        """A ref1 client talks on `tg`, ref1 is killed mid-over. Clients on
+        reflector `name` must then be able to use the TG."""
+        port = T.twin_mapped_client_port(name)
+
+        def node(callsign, client_port):
+            c = ClientPeer()
+            self.addCleanup(c.close)
+            c.connect(HOST, client_port)
+            c.authenticate(callsign=callsign, password=CLIENT_PASSWORD)
+            c.setup_udp(udp_port=client_port)
+            return c
+
+        def keepalive(*nodes):
+            for c in nodes:
+                send_frame(c.tcp, struct.pack("!H", 1))   # MsgHeartbeat
+
+        def heard(sender, receiver, on_tg):
+            for c in (sender, receiver):
+                c.select_tg(on_tg)
+            time.sleep(0.5)
+            receiver.recv_udp_all(timeout=0.3)
+            for _ in range(10):
+                sender.send_udp_audio(b"\x5a" * 40)
+                time.sleep(0.02)
+            sender.send_udp_flush()
+            return any(t == UDP_AUDIO
+                       for t, _ in receiver.recv_udp_all(timeout=1.0))
+
+        for twin in ("ref1", "ref2"):
+            wait_until(lambda: get_status(*_http(twin)).get("twin", {}).get(
+                           "connected", False),
+                       timeout=60.0, msg=f"{twin}: twin link not up")
+        wait_for_trunk_connected(*_http("ref1"), "TRUNK_IT_DE", timeout=60.0)
+
+        talker = node("N0TEST", T.twin_mapped_client_port("ref1"))
+        a, b = node("N0SEND", port), node("N0THRD", port)
+        self.assertTrue(heard(a, b, free_tg),
+                        f"precondition: local audio on {name} must work")
+
+        # The remote over starts; `b` hearing it proves the TG is taken.
+        talker.select_tg(tg)
+        b.select_tg(tg)
+        time.sleep(1.5)                    # let TG interest propagate
+        b.recv_udp_all(timeout=0.3)
+        for _ in range(25):
+            talker.send_udp_audio(b"\xa5" * 40)
+            time.sleep(0.02)
+        self.assertTrue(
+            any(t == UDP_AUDIO for t, _ in b.recv_udp_all(timeout=1.0)),
+            f"precondition: {name} must hear the ref1 client")
+        stop = threading.Event()
+
+        def keep_talking():
+            while not stop.wait(0.02):
+                try:
+                    talker.send_udp_audio(b"\xa5" * 40)
+                except OSError:
+                    return
+
+        over = threading.Thread(target=keep_talking, daemon=True)
+        over.start()
+        try:
+            result = docker_compose("kill", "reflector-ref1")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            stop.set()
+            over.join()
+
+            # Dead peers are noticed after at most 15 s; allow twice that.
+            deadline = time.monotonic() + 35.0
+            while time.monotonic() < deadline:
+                keepalive(a, b)
+                time.sleep(3.0)
+            self.assertTrue(
+                heard(a, b, tg),
+                f"TG {tg} on {name} is still blocked 35s after ref1 died")
+        finally:
+            stop.set()
+            docker_compose("up", "-d", "reflector-ref1", timeout=60.0)
+            wait_for_reflector(*_http("ref1"), timeout=60.0)
+
+    def test_X6_twin_dies_mid_over_frees_tg_on_paired_peer(self):
+        """refa (PAIRED=1) must free the TG although ref2 keeps its trunk up."""
+        # A refa-owned TG: ref1 always forwards those, whichever twin refa
+        # currently has as its sticky socket.
+        self._check_tg_freed_when_ref1_dies("refa", 22261, 22262)
+
+    def test_X7_twin_dies_mid_over_frees_tg_on_surviving_twin(self):
+        """The surviving twin must free the TG for its own clients."""
+        self._check_tg_freed_when_ref1_dies("ref2", 26271, 26272)
 
 
 def docker_compose_output(*args) -> str:

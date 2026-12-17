@@ -146,6 +146,9 @@ class TrunkLink : public sigc::trackable
     // True when at least one direction (inbound or outbound) is ready.
     bool isActive(void) const;
 
+    // True if this peer currently holds the (local number) talk group
+    bool hasPeerTalker(uint32_t tg) const;
+
     // Accept an inbound connection from a peer that has already sent a hello
     void acceptInboundConnection(Async::FramedTcpConnection* con,
                                   const MsgPeerHello& hello);
@@ -231,6 +234,11 @@ class TrunkLink : public sigc::trackable
     std::set<uint32_t>  m_yielded_tgs;
     // TGs currently held by this specific trunk peer (for scoped cleanup)
     std::set<uint32_t>  m_peer_active_tgs;
+    // PAIRED mode: the connection each of those talkers was last heard on, so
+    // losing one twin releases its talkers while the other keeps the link up.
+    // Identity only, never dereferenced. m_rx_con is set during dispatch.
+    std::map<uint32_t, const void*> m_peer_talker_con;
+    const void*                     m_rx_con = nullptr;
 
     // Most recent MsgPeerNodeList we received from the peer, sanitized.
     // Surfaced in statusJson() so /status can attribute nodes to a peer.
@@ -319,6 +327,7 @@ class TrunkLink : public sigc::trackable
     void sendMsgOnInbound(const ReflectorMsg& msg);
     void heartbeatTick(Async::Timer* t);
     void clearPeerTalkerState(void);
+    void releasePeerTalkersOn(const void* con);
 
     // PAIRED mode: per-host outbound client handlers (D2)
     void onPairedOutboundConnected(FramedTcpClient* client);

@@ -401,6 +401,10 @@ LINKLOSS_TRUNKS = {
     "TRUNK_PAIR_SILENT": {"prefix": "67", "port": None, "paired": True},
     "TRUNK_OUT_SILENT": {"prefix": "68", "port": 6008, "paired": False},
     "TRUNK_PAIR_OUT_SILENT": {"prefix": "69", "port": 6009, "paired": True},
+    "TRUNK_PAIR_OUT_HALF": {"prefix": "70", "port": 6010, "paired": True},
+    "TRUNK_PAIR_IN_HALF": {"prefix": "71", "port": None, "paired": True},
+    "TRUNK_PAIR_CTL_HALF": {"prefix": "72", "port": 6012, "paired": True},
+    "TRUNK_PAIR_CTL_MOVED": {"prefix": "73", "port": 6013, "paired": True},
 }
 
 
